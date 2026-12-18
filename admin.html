@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Panel | Portavoces RD</title>
+<style>
+:root{--azul:#0b4f9c;--gris:#f2f4f7;--linea:#e3e7ed;--texto:#1b2430}
+body{margin:0 auto;max-width:720px;padding:16px;font-family:'Helvetica Neue',Arial,sans-serif;color:var(--texto);line-height:1.45}
+h1{color:var(--azul);margin:0 0 4px}h2{color:var(--azul);font-size:1.1rem;margin-top:0}
+section{background:var(--gris);border-radius:14px;padding:16px;margin:16px 0}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,textarea,select{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--linea);border-radius:8px;font:inherit;background:#fff}
+textarea{min-height:130px}
+button{margin:10px 8px 0 0;padding:10px 16px;border:0;border-radius:20px;background:var(--azul);color:#fff;font:inherit;cursor:pointer}
+button.sec{background:#fff;color:var(--azul);border:1px solid var(--azul)}button.rojo{background:#b42318}
+#aviso{position:sticky;top:0;padding:10px;border-radius:8px;background:#fff;border:1px solid var(--linea)}
+.nota{background:#fff;border-radius:10px;padding:10px 12px;margin-top:10px}.nota small{color:#667085;display:block}
+</style></head><body>
+<h1>Panel de Portavoces RD</h1>
+<p><a href="/" target="_blank">Ver el sitio</a> · Los cambios aparecen en el sitio en menos de un minuto.</p>
+<div id="aviso">Cargando…</div>
+
+<section>
+<h2>Corregir el resumen de la IA</h2>
+<p>El texto de abajo es el resumen actual. Edítalo y guárdalo: reemplaza al de la IA durante el tiempo que elijas.</p>
+<label for="resumen">Resumen</label>
+<textarea id="resumen" maxlength="1500"></textarea>
+<label for="dura">Mantener mi versión</label>
+<select id="dura">
+<option value="6">6 horas</option><option value="24" selected>24 horas</option>
+<option value="72">3 días</option><option value="0">Hasta que yo la quite</option>
+</select>
+<button id="guardar-resumen">Guardar resumen</button>
+<button id="quitar-resumen" class="sec">Volver al resumen automático</button>
+</section>
+
+<section>
+<h2>Publicar una nota propia</h2>
+<label for="titulo">Título</label><input id="titulo" maxlength="140">
+<label for="texto">Texto</label><textarea id="texto" maxlength="2000"></textarea>
+<label for="enlace">Enlace a la fuente (opcional)</label><input id="enlace" type="url" placeholder="https://">
+<button id="publicar">Publicar nota</button>
+<div id="lista"></div>
+</section>
+
+<script>
+var estado = { resumen: null, notas: [] };
+var aviso = document.getElementById('aviso');
+function decir(t) { aviso.textContent = t; }
+
+function guardar(mensaje) {
+  decir('Guardando…');
+  return fetch('/api/admin/estado', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(estado) })
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) { estado = d; pintar(); decir(mensaje); })
+    .catch(function () { decir('No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.'); });
+}
+
+function pintar() {
+  var lista = document.getElementById('lista'); lista.textContent = '';
+  estado.notas.forEach(function (n, i) {
+    var d = document.createElement('div'); d.className = 'nota';
+    var t = document.createElement('strong'); t.textContent = n.titulo; d.appendChild(t);
+    var f = document.createElement('small'); f.textContent = new Date(n.fecha).toLocaleString('es-DO'); d.appendChild(f);
+    var b = document.createElement('button'); b.className = 'rojo'; b.textContent = 'Eliminar';
+    b.onclick = function () { if (confirm('¿Eliminar esta nota?')) { estado.notas.splice(i, 1); guardar('Nota eliminada.'); } };
+    d.appendChild(b); lista.appendChild(d);
+  });
+}
+
+function cargarResumenActual() {
+  if (estado.resumen && estado.resumen.texto) { document.getElementById('resumen').value = estado.resumen.texto; return Promise.resolve(); }
+  return fetch('/').then(function (r) { return r.text(); }).then(function (h) {
+    var el = new DOMParser().parseFromString(h, 'text/html').getElementById('resumen-texto');
+    document.getElementById('resumen').value = el ? el.textContent : '';
+  });
+}
+
+fetch('/api/admin/estado').then(function (r) {
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}).then(function (d) {
+  estado = d; pintar(); decir('Listo.'); return cargarResumenActual();
+}).catch(function () {
+  decir('No tienes acceso o el panel aún no está configurado. Entra con tu correo autorizado.');
+});
+
+document.getElementById('guardar-resumen').onclick = function () {
+  var texto = document.getElementById('resumen').value.trim();
+  if (!texto) { decir('Escribe el resumen primero.'); return; }
+  var horas = Number(document.getElementById('dura').value);
+  estado.resumen = { texto: texto, hasta: horas ? new Date(Date.now() + horas * 3600000).toISOString() : null };
+  guardar('Resumen guardado.');
+};
+document.getElementById('quitar-resumen').onclick = function () {
+  estado.resumen = null; guardar('Se usará el resumen automático.');
+};
+document.getElementById('publicar').onclick = function () {
+  var titulo = document.getElementById('titulo').value.trim();
+  if (!titulo) { decir('La nota necesita un título.'); return; }
+  estado.notas.unshift({ titulo: titulo, texto: document.getElementById('texto').value, enlace: document.getElementById('enlace').value, fecha: new Date().toISOString() });
+  guardar('Nota publicada.').then(function () {
+    ['titulo', 'texto', 'enlace'].forEach(function (id) { document.getElementById(id).value = ''; });
+  });
+};
+</script>
+</body></html>
